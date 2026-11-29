@@ -12,8 +12,8 @@
 | 基线 | 文件 | 字节 | 清单 |
 |---|---|---|---|
 | A16 / MDC / MCU / androidx（第一轮） | 67 | 971,684 | `SOURCES.tsv` · `manifest.sha256` |
-| **Android 17 `android-17.0.0_r1`（第二轮）** | **97** | **835,965** | `A17_SOURCES.tsv` · `manifest.a17.sha256` |
-| **合计** | **164** | **1,807,619** | 双清单全量 sha256 校验 0 失配 |
+| **Android 17 `android-17.0.0_r1`（第二轮）** | **103** | **1,046,559** | `A17_SOURCES.tsv` · `manifest.a17.sha256` |
+| **合计** | **170** | **2,018,213** | 双清单全量 sha256 校验 0 失配 |
 
 ## 二、第一轮：A16 / 组件库基线（67 文件）
 
@@ -141,6 +141,79 @@ SystemUI 的 resources，取典型设备值写死是合理解释，但 AOSP 无�
 （Android 是 UI 分档缩放因子，DPR 是设备像素/CSS px，且受桌面缩放、多显示器、
 `visualViewport.scale` 影响）。更忠实的接线是把 `pixelDensity` 做成显式参数＋默认取 DPR，
 并在 DPR 变化时重新 `setFloatUniform`，对应 `RippleView.onConfigurationChanged L62-64`。
+
+### 3.8 移植「取舍 / 诚实缺口」全量复核（2026-11-29）
+
+方法：第 37 轮 `src` 归档全量扫描出 **204 行 / 30 文件**标注（诚实缺口、诚实声明、
+Web 适配、◇、未移植、prefers-reduced-motion 等），逐条对照本基线判定「是否真到网页端极限」。
+本轮为此补齐 A17 `frameworks/base` 6 文件、MDC 1.14.0 `lib/` 全量 **81 份
+tokens.xml / dimens.xml**（新脚本 `fetch_mdc_tokens.py`，断点续传 + 已校验跳过）。
+
+**结论：真正由 Web 平台边界造成的只有 A 类 6 条；其余是假缺口、范围裁剪、
+取证缺口或过期声明，不宜一律归因为「网页极限」。**
+
+#### A. 真·Web 平台差异（标注成立，保留）
+| 项 | 依据 |
+|---|---|
+| `displayMetrics.density` → `devicePixelRatio` | A17 `DisplayMetrics.java L439 = DENSITY_DEVICE/160`、`L514 ro.sf.lcd_density`；Android 是 UI 分档缩放因子，DPR 是设备像素/CSS px，且受桌面缩放/多显示器/`visualViewport.scale` 影响。`RippleView.kt L62-64` 在 configurationChanged 重赋值，Web 无等价 API |
+| `Canvas.drawPath` → SVG `<path>` | Skia 的 trimPathEnd / 开放路径自动闭合，SVG 无对应；项目用 rAF 逐帧重写 `d` |
+| RenderNode 位图 GPU 逐像素 warp → 逐元素采样 | `StretchEffect.cpp` 的 SkSL warp 作用于 GPU 位图，Web 无 RenderNode；第 35 轮已按 `computeReverseOverscroll L285-303` 对每行/胶囊独立采样，残余差异仅采样粒度（行高 60px / 胶囊 108px） |
+| `overscroll-behavior: contain` + 按轴 `touch-action` + wheel `preventDefault` | 阻断 Chromium/Edge 原生过滚 glow 与滚动链，Android 无此层 |
+| 滚轮 120ms 空闲 → `onRelease` | Android `EdgeEffect.onRelease` 由 ACTION_UP 触发（`L465-482`），滚轮事件无对应语义 |
+| `prefers-reduced-motion` ↔ `animators disabled → TYPE_NONE` | `EdgeEffect.java L260-262`；两套系统开关语义不同，只能映射 |
+
+补充：页面 `InteractiveLab.tsx L617`「当前浏览器环境不支持 WebGL2」是**降级守卫分支**，
+浏览器具备 WebGL2 时走正常着色器路径，不属于取舍，也不构成缺陷。
+
+#### B. 假缺口（源码树里其实有，应撤 ◇ 或改措辞）
+- **WavyCircular「graphics-shapes 不在本地源码树」→ 假**。基线有
+  `androidx/.../RoundedPolygon.kt`(762 行)、`Shapes.kt L136 star()`、`CornerRounding.kt`、
+  `Morph.kt`；项目自身 `src/aosp/materialShapes.ts`(1780 行) 已精确移植
+  `Cubic.circularArc` / `RoundedPolygon.star` / `Morph.match` / `CornerRounding`。
+  但 `WavyCircularProgressDemo.tsx L130-150` 仍用 `r = RADIUS - amp*dip*(1-cos9θ)/2`
+  极径余弦近似。**能力现成，是没接，不是极限。**
+- **Dialogs scrim 32% ◇** → `dialog/res/values/tokens.xml:34`
+  `m3_comp_scrim_container_opacity = 0.32`，应升 ✓。
+- **Dialogs 28dp corner ◇** → `dialog/res/values/dimens.xml:28`
+  `m3_alert_dialog_corner_size = 28dp`。
+- **Tooltip 4dp 圆角 ◇** → `tooltip/res/values/dimens.xml:21`
+  `mtrl_tooltip_cornerSize = 4dp`。
+- **「preset 预色 / Monochrome，Web 端无对应来源」** → A17
+  `ColorProvider.kt L209-274` 明写来自 stub APK（`resourcesApkProvider.getItemsFromStub`），
+  `L287-298 insertMonochrome` 逻辑完整。是**数据源没接**，不是网页能力缺失。
+
+#### C. 范围裁剪 / 主动未做（能力现成，措辞应改）
+- **SplitButton / MaterialButtonGroup「涟漪未接入」** → 项目自己有
+  `AospRippleSurface` + `RippleEngine.ts`，两个 Demo 文件零 import。是没接线。
+- **`OVERFLOW_MODE_MENU / WRAP` 未移植** → `MaterialButtonGroup.java
+  L138/144/380/394/498` 源码完整在盘，属范围裁剪。
+- **「圆角弹簧作用域为 Web 侧近似」** → 同一份 `spring.ts` 可挂逐角实例；
+  源码弹簧在 `MaterialShapeDrawable` 内部，这是接线粒度，不是精度上限。
+- **`getTextLayoutWidth()` 用 label 实测宽近似** → 源码 `MaterialButton.java
+  L867-873` 即遍历 `getLayout().getLineWidth()` 取 max + ceil；Web 有
+  `Range.getBoundingClientRect()` / `Canvas.measureText`，算法可直译。
+
+#### D. 取证缺口（标 ◇ 合理，但成因不是「网页极限」）
+81 份 tokens/dimens 全量补齐后复核：`textfield` 仅
+`material_textinput_min_width=56dp`（是 min_width 非容器高）；`tabs` 仅 indicator
+3/2dp，容器 64/48dp 未 token 化；`menu` 圆角 4dp / item 48dp 零命中；`timepicker`
+dial 尺寸零命中；`divider` inset 零命中；`carousel` 仅 small item 40–56/28dp，焦点比
+0.58 是 Strategy 行为值。这些值在 **Java / Strategy 代码或 M3 规范**里，不在
+tokens.xml。应统一改述为「源码未 token 化，取自规范 / 行为值」，不要归入「Web 适配」。
+
+#### E. 过期 / 自相矛盾
+`src/aosp/edgeStretch.ts L41-53` 仍写「Web 标准复现 = 单容器 `scale(1+|o|)`、
+中段偏差 <0.6%」，而 `StretchOverscrollDemo.tsx L4-8 / L23-30 / L45` 第 35 轮已升级为
+逐元素 `computeReverseOverscroll` 采样并明写「不再使用 stretchScaleFor 单容器 scale 近似」。
+**同一仓库两份声明打架**：页面跑的是新版，引擎头注释是旧版，需同步。
+
+#### 待落动作（按项目 DISCIPLINE「先答后改」，本轮只取证未改源码）
+1. 撤 B 类 4 处 ◇，改 1 处假缺口措辞；
+2. `WavyCircular` 接 `materialShapes.ts` 的 star + Morph，去掉极径余弦；
+3. C 类 3 处改成「范围裁剪 / 未接线」；
+4. 同步 `edgeStretch.ts` 头注释到第 35 轮真值；
+5. D 类统一改「未 token 化」；
+6. A 类 6 条保留原样。
 
 ## 四、诚实缺口（不补猜、不伪造）
 

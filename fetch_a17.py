@@ -28,9 +28,15 @@ BASE = "https://mirrors.bfsu.edu.cn/git/AOSP/"
 # (本地组名, manifest project, /tmp clone 目录, 要取的路径列表)
 REPOS = [
     ("frameworks_base", "platform/frameworks/base", "a17clone", [
-        "core/java/android/util/DisplayMetrics.java",  # density 运行时字段 L324 / density=DENSITY_DEVICE/160 L439
+        "core/java/android/util/DisplayMetrics.java",  # density 运行时字段 L324 / L439 /160 / L514 ro.sf.lcd_density
+        "core/java/android/view/ViewConfiguration.java",  # MIN/MAXIMUM_FLING_VELOCITY 50/8000dp
+        "core/java/android/widget/OverScroller.java",  # SplineOverScroller 100 点样条
+        "core/java/android/widget/ScrollView.java",  # onAbsorb / 边界残速语义
         "core/java/android/widget/EdgeEffect.java",
         "graphics/java/android/graphics/drawable/RippleShader.java",
+        "graphics/java/android/graphics/drawable/RippleBackground.java",  # mBackground.setup(maxRadius, mDensity)
+        "core/java/android/view/animation/PathInterpolator.java",
+        "core/java/android/view/animation/AccelerateDecelerateInterpolator.java",
         "graphics/java/android/graphics/drawable/RippleAnimationSession.java",
         "graphics/java/android/graphics/drawable/RippleDrawable.java",
         "libs/hwui/effects/StretchEffect.cpp",
