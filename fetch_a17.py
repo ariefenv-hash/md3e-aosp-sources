@@ -28,6 +28,7 @@ BASE = "https://mirrors.bfsu.edu.cn/git/AOSP/"
 # (本地组名, manifest project, /tmp clone 目录, 要取的路径列表)
 REPOS = [
     ("frameworks_base", "platform/frameworks/base", "a17clone", [
+        "core/java/android/util/DisplayMetrics.java",  # density 运行时字段 L324 / density=DENSITY_DEVICE/160 L439
         "core/java/android/widget/EdgeEffect.java",
         "graphics/java/android/graphics/drawable/RippleShader.java",
         "graphics/java/android/graphics/drawable/RippleAnimationSession.java",

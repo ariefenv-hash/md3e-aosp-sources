@@ -12,8 +12,8 @@
 | 基线 | 文件 | 字节 | 清单 |
 |---|---|---|---|
 | A16 / MDC / MCU / androidx（第一轮） | 67 | 971,684 | `SOURCES.tsv` · `manifest.sha256` |
-| **Android 17 `android-17.0.0_r1`（第二轮）** | **96** | **816,154** | `A17_SOURCES.tsv` · `manifest.a17.sha256` |
-| **合计** | **163** | **1,787,838** | 双清单全量 sha256 校验 0 失配 |
+| **Android 17 `android-17.0.0_r1`（第二轮）** | **97** | **835,965** | `A17_SOURCES.tsv` · `manifest.a17.sha256` |
+| **合计** | **164** | **1,807,619** | 双清单全量 sha256 校验 0 失配 |
 
 ## 二、第一轮：A16 / 组件库基线（67 文件）
 
@@ -107,6 +107,40 @@ refs/heads/android17-release            → 94b4c163
    `+240°` 色相旋转常量在 A17 主类里**零命中** —— 风格色相逻辑已迁往
    `external/libmonet` 的 `ColorSpec2025/2026.java` 或 `DynamicColors.java`。
    这也解释了页面为何继续以 A13 `ColorScheme.kt` 作 CoreSpec 真源。
+
+### 3.7 补考：`densityScale` / `pixelDensity` 是不是常量（2026-11-29）
+
+**两套引擎同名不同物，混用正是「densityScale/0.8 反推」这个方法论错误的根源。**
+
+| | framework 涟漪 | SystemUI 涟漪 |
+|---|---|---|
+| 文件 | `frameworks_base/.../RippleShader.java` | `frameworks_libs_systemui/.../ripple/RippleShader.kt` |
+| 量 | `densityScale` | `pixelDensity` / `in_pixelDensity` |
+| 性质 | **`final float 2.1f` L195 硬编码常量**（A16↔A17 逐字节相同） | **运行时字段**，`RippleShader.kt L335 var pixelDensity = 1.0f` |
+| 去向 | `L197 in_noiseScale = 2.1/w, 2.1/h`；GLSL `L111 densityUv = uv - mod(uv, in_noiseScale)` | `L87 uniform in_pixelDensity`；`L99/117/135 sparkles(p - mod(p, in_pixelDensity * 0.8), ...)` |
+| 赋值链 | 无（写死） | `RippleView.kt L63/68/80 = resources.displayMetrics.density`（配置变更 / attach / setup 三处）；`RippleAnimationConfig.kt L39` 默认 1f；`RippleEffectImpl.kt L103 = density` |
+
+`0.8` 是**像素化系数，不是密度**：`SparkleShader.kt L79-92` KDoc 明写
+「must be based on `resources.displayMetrics.density`，否则不同屏幕上星斑大小不同」，
+示例 `setPixelateAmount(pixelDensity * 0.8f)`，注释 `Sparkles will be 0.8 of the pixel size`；
+`TurbulenceNoiseShader.kt L166` 同样用 `in_pixelDensity * 0.8`。
+
+**`DisplayMetrics.java`（本轮补拉，A17）**：
+- `L324 public float density;` ← 项目 WORKLOG「运行时字段，非常量」所指行号，逐字对上
+- `L308-320` KDoc：1 DIP = 160dpi 屏 1 px；**不精确跟随实际物理尺寸，按 dpi 粗粒度分档**
+- `L439 density = DENSITY_DEVICE / (float) DENSITY_DEFAULT;`，`L96 DENSITY_MEDIUM = 160`、`L267 DENSITY_DEFAULT = DENSITY_MEDIUM`
+- `L514 SystemProperties.getInt("ro.sf.lcd_density", DENSITY_DEFAULT)` ← **运行时真值最终来源**
+
+因此运行时值可由 `adb shell getprop ro.sf.lcd_density` 取得后 ÷160；常见分档
+160→1.0 / 240→1.5 / 320→2.0 / 420→2.625 / 480→3.0 / 560→3.5 / 640→4.0。
+
+**`2.1 / 0.8 = 2.625 = 420/160` 是数值巧合（推断，非源码结论）**：framework 层不依赖
+SystemUI 的 resources，取典型设备值写死是合理解释，但 AOSP 无注释佐证，不可当真值用。
+
+**Web 侧**：浏览器无 `displayMetrics.density`，`devicePixelRatio` 同为 160dpi 基准语义但不等价
+（Android 是 UI 分档缩放因子，DPR 是设备像素/CSS px，且受桌面缩放、多显示器、
+`visualViewport.scale` 影响）。更忠实的接线是把 `pixelDensity` 做成显式参数＋默认取 DPR，
+并在 DPR 变化时重新 `setFloatUniform`，对应 `RippleView.onConfigurationChanged L62-64`。
 
 ## 四、诚实缺口（不补猜、不伪造）
 
