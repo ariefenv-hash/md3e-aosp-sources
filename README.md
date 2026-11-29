@@ -5,9 +5,17 @@
 > 按固定 ref 落地，供后续逐值移植与核验。原样字节保存，不改写、不格式化。
 >
 > 落点：`/data/user_persistent_data/md3e-aosp-sources/`
-> （`virtio_rw` 持久挂载，沙箱重启后仍在；另有 GitHub 远端副本，见文末）
+> （`virtio_rw` 持久挂载，沙箱重启后仍在；另有单包 + GitHub 远端副本）
 
-## 一、本次落盘
+## 一、基线总览
+
+| 基线 | 文件 | 字节 | 清单 |
+|---|---|---|---|
+| A16 / MDC / MCU / androidx（第一轮） | 67 | 971,684 | `SOURCES.tsv` · `manifest.sha256` |
+| **Android 17 `android-17.0.0_r1`（第二轮）** | **96** | **816,154** | `A17_SOURCES.tsv` · `manifest.a17.sha256` |
+| **合计** | **163** | **1,787,838** | 双清单全量 sha256 校验 0 失配 |
+
+## 二、第一轮：A16 / 组件库基线（67 文件）
 
 | 组 | ref | 文件 | 字节 |
 |---|---|---|---|
@@ -16,69 +24,136 @@
 | `mdc-android/1.14.0` | MDC-Android 1.14.0 | 26 | 566,322 |
 | `material-color-utilities/main` | MCU 主干 | 19 | 155,688 |
 | `androidx/androidx-main` | androidx 主干 | 8 | 111,101 |
-| **合计** | | **67** | **971,684** |
 
-`SOURCES.tsv` 逐文件记录：组 / 原始路径 / 本地路径 / ref / 字节 / sha256 / 源 URL。
-`manifest.sha256` 可直接 `sha256sum -c manifest.sha256` 校验（本次 67/67 全绿）。
+覆盖：框架涟漪 / SystemUI 涟漪与挤压 / A13 monet CoreSpec / MDC 组件与 tokens /
+MCU HCT 取色 / androidx.graphics.shapes。逐文件 source URL 见 `SOURCES.tsv`。
 
-## 二、覆盖到的真源（按页面标注）
+## 三、★ 第二轮：Android 17 真源（96 文件）
 
-- **框架涟漪**：`RippleShader.java`、`RippleAnimationSession.java`、`EdgeEffect.java`（TYPE_STRETCH 常量区）、`libs/hwui/effects/StretchEffect.cpp/.h`
-- **SystemUI 涟漪与挤压**：`surfaceeffects/ripple/RippleShader.kt` + RippleAnimation / Config / MultiRippleController / RippleView、`compose/animation/Bounceable.kt`、`qs/panels/ui/viewmodel/BounceableTileViewModel.kt`
-- **Monet CoreSpec**：`SystemUI/monet/ColorScheme.kt`、`Shades.java`（A13 r1，页面标注的 CoreSpec 来源）
-- **MDC 组件**：MaterialButtonGroup / MaterialButton / MaterialSplitButton、BaseSlider、MaterialSwitch、LoadingIndicator 三件、Linear/CircularDrawingDelegate、BaseProgressIndicator、MaterialShapes、FloatingToolbarLayout
-- **MDC tokens**：button / split_button / slider / materialswitch / progressindicator / radiobutton / badge 的 `tokens.xml`，`m3_button_group_child_size_change.xml`，chevron overshoot interpolator，checkbox 双态矢量
-- **MCU HCT**：Hct / HctSolver / Cam16 / ViewingConditions、QuantizerWsmeans / Celebi / Map、`Score.java`（取色排序）、5 套 Scheme、TonalPalette、MaterialDynamicColors / DynamicScheme / ContrastCurve、ColorUtils / MathUtils
-- **androidx.graphics.shapes**：RoundedPolygon / Morph / Cubic / CornerRounding / Shapes / FeatureMapping / Point / Utils
+### 3.1 换站点的原因与结果
 
-## 三、网络通道实测（本环境）
+`aosp-mirror/platform_frameworks_base`（GitHub 官方镜像）**最后推送 2025-11-12**，
+`android-1*` tag 共 348 个，最高只到 `android-16.0.0_r1~r3`，`android-17*` 精确查询 0 条 —— **停更，不是 tag 命名不同**。
 
-| 通道 | 结果 | 用途 |
+换用 **北外 BFSU 官方 AOSP git 镜像**：
+
+```
+https://mirrors.bfsu.edu.cn/git/AOSP/<project>.git
+refs/tags/android-17.0.0_r1             → 23149ba1 (tag obj)
+refs/tags/android-17.0.0_r1^{}          → 94b4c163 (2026-05-21 26Q2-release)
+refs/heads/android17-release            → 94b4c163
+```
+
+`git-upload-pack` 广告含 `filter` capability → 可做 **partial clone**
+（`--filter=blob:none --no-checkout --depth=1 --branch android-17.0.0_r1`）：
+主仓只落 **3.7 MB** 就拿到完整 64,869 条路径的 tree，再 `git ls-tree` 取 blob sha、
+`git cat-file` 按需 lazy fetch 单文件。**不下载整个 8 GB 仓库**。
+
+### 3.2 A17 的仓库拆分（读 `platform/manifest @ android-17.0.0_r1:default.xml`，1087 个 project）
+
+这是本轮最重要的结构发现：第一轮里「找不到」的文件，**在 A17 已不在 frameworks/base 主仓**。
+
+| 页面标注 / 第一轮缺口 | A17 实际位置 |
+|---|---|
+| `packages/SystemUI/.../surfaceeffects/ripple/RippleShader.kt` | **`platform/frameworks/libs/systemui`** → `surfaceeffects/core/.../ripple/` |
+| `RippleAnimation.kt` / `MultiRippleController.kt` / `RippleView.kt` | 同上 → `surfaceeffects/view/.../ripple/` |
+| `SystemUI/monet/ColorScheme.kt`（A13） | **`frameworks/libs/systemui/monet/ColorScheme.java`**（A17 已转 Java）+ **`platform/external/libmonet`** |
+| `ColorOptionIconView.kt` / `ColorProvider.kt`（ThemePicker） | **`platform/packages/apps/ThemePicker`** |
+| `option_item_border.xml`（选中态外圈） | **`platform/packages/apps/WallpaperPicker2`** |
+| Compose M3 `WavyProgress*` | 不在 AOSP manifest（androidx 独立仓库，见缺口） |
+
+### 3.3 落盘分组
+
+| 组 | manifest project | 文件 | 字节 |
+|---|---|---|---|
+| `aosp17/frameworks_base/` | `platform/frameworks/base` | 8 | 136,817 |
+| `aosp17/frameworks_libs_systemui/` | `platform/frameworks/libs/systemui` | 25 | 159,259 |
+| `aosp17/external_libmonet/` | `platform/external/libmonet` | 52 | 458,950 |
+| `aosp17/apps_ThemePicker/` | `platform/packages/apps/ThemePicker` | 9 | 51,879 |
+| `aosp17/apps_WallpaperPicker2/` | `platform/packages/apps/WallpaperPicker2` | 2 | 3,049 |
+
+新增真源举例：`RippleDrawable.java`（47 KB）、`RippleShader.kt`(A17 新位置)、
+`SparkleShader.kt` / `SdfShaderLibrary.kt` / `TurbulenceNoiseShader.kt`、
+`LoadingEffect.kt`、monet 全套 Java（含 `SchemeClock` / `CustomDynamicColors`）、
+**`external/libmonet` 的 `ColorSpec2021/2025/2026.java`**（A17 Expressive 色彩规范，
+比 GitHub MCU main 更贴近真源）、`ColorProvider.kt`、`option_item_border.xml`。
+
+### 3.4 A16 → A17 实质差异（同名文件逐行 diff）
+
+| 文件 | 结论 |
+|---|---|
+| `RippleShader.java` / `RippleAnimationSession.java` / `EdgeEffect.java` / `StretchEffect.h` | **逐字节相同**，页面标注的框架层数值 A16 即 A17 |
+| `StretchEffect.cpp` | 17 行差异：`reverseMapStart/End` 逆映射分支重写（316→313 行） |
+| `Bounceable.kt` | 279→414 行，引入 `Animatable` / `spring` / `InteractionSource` / `withFrameMillis` |
+| `BounceableTileViewModel.kt` | 88→80 行，改为 `Bounceable by BounceableImpl(...)` 委托 |
+
+### 3.5 页面数值在 A17 真源里的核验
+
+| 页面标注 | A17 真源 | 结果 |
 |---|---|---|
-| `raw.githubusercontent.com`（单文件） | ✅ | **主通道**，67 个文件全部经此 |
-| `api.github.com/repos/.../contents`（base64） | ✅ | 备用，`Score.java` raw 三次超时后改此通道取回 |
-| `api.github.com` tree / matching-refs | ✅ | 定位精确路径与 ref |
-| `cdn.jsdelivr.net/gh/...` | ✅ | 备用 CDN |
-| `android.googlesource.com` | ❌ 403 | 与项目 MANIFEST 第 18 轮结论一致，阻断 |
-| `dl.google.com` MDC AAR | ❌ 403 | 本轮策略变更；改以 MDC 1.14.0 tag 源码替代 |
-| `codeload.github.com` 整仓 tarball | ❌ 超时 | 仓库过大，改单文件按需 |
+| SystemUI `DEFAULT_RIPPLE_EFFECT_DURATION = 3000` | `RippleShader.kt:68 const val DEFAULT_RIPPLE_EFFECT_DURATION = 3000L` | ✅ **A17 原件确认**（第一轮说「anim/ 缺失无法核对」的缺口已补） |
+| `EdgeEffect` 阻尼线性/指数 0.016 | `EdgeEffect.java:144/146 LINEAR_/EXP_STRETCH_INTENSITY = 0.016f` | ✅ |
+| hwui `INTERPOLATION_STRENGTH_VALUE = 0.7` | `StretchEffect.cpp:188` | ✅ |
+| 选中态外圈 `option_item_border` | `WallpaperPicker2/res/drawable/option_item_border.xml` → `<stroke 2dp @color/system_secondary>` | ✅ 第一轮缺口补齐 |
 
-脚本自带 **3 次重试 + 断点续传**（`manifest.sha256` 已校验过的文件跳过重下）。
+### 3.6 两处**翻面结论**（页面标注 ≠ A17 真源）
+
+1. **`ColorOptionIconView.kt` 已不是 4×`drawArc(90°)`**：A17 版本改为 `Path` +
+   `OptionItemBackground` 基类 + `ArgbEvaluator` 明暗插值，注释仍写「quadrant circle
+   that can show at most 4 different colors」，但绘制路径换了。页面标注的 `4×drawArc`
+   是更早版本的实现，若按 A17 移植须重写几何。
+2. **A17 monet 从 Kotlin 改为 Java**：`ColorScheme.java` 475 行与 A13 `.kt` 行数相同
+   （直译），但 `HueVibrantSecondary` / `HueExpressiveSecondary` 分段旋转表与
+   `+240°` 色相旋转常量在 A17 主类里**零命中** —— 风格色相逻辑已迁往
+   `external/libmonet` 的 `ColorSpec2025/2026.java` 或 `DynamicColors.java`。
+   这也解释了页面为何继续以 A13 `ColorScheme.kt` 作 CoreSpec 真源。
 
 ## 四、诚实缺口（不补猜、不伪造）
 
-1. **无 `android-17.0.0_r1` tag**：`aosp-mirror/platform_frameworks_base` 的 `android-1*` tag 共 348 个，最高为 `android-16.0.0_r3`。页面写「锁 android-17.0.0_r1 manifest」，本环境能取到的最新镜像基线是 **16.0.0_r3**；13.0.0_r1 单独保留给 monet CoreSpec。两者与 A17 的差异未核验。
-2. **ThemePicker 系未纳入**：`ColorOptionIconView.kt`、`ColorProvider.kt`（配色圆形预览）、`FabMenuBaselineTokens.kt`（FAB Menu）在 frameworks_base 递归树中零命中，独立镜像仓库名未定位（`aosp-mirror` 下常见命名均 404）。页面这几处的取值仍需另找真源。
-3. **Compose M3 Wavy**：`WavyProgressIndicator.kt` / `LinearWavyProgressModifiers.kt` / `CircularWavyProgressModifiers.kt` 未纳入；页面该节依据的是 m3.material.io 展示规格 + Compose 源码，本副本只覆盖了 MDC-Android 侧的 `Linear/CircularDrawingDelegate.java`（两者实现不同，页面已注明「让位于官方展示规格」）。
-4. **AAR 二进制未取**：`values.xml` / `res/color` / `res/drawable` 的 AAR 原件因 `dl.google.com` 403 未落盘；本副本是 GitHub tag 源码，不含编译期合并后的 AAR 资源。
-5. **两个浮动 ref**：`material-color-utilities/main` 与 `androidx/androidx-main` 是主干头，会随上游漂移；本次每个文件的精确 sha256 已锁在 `manifest.sha256`，复跑若上游变动会因 sha 不一致重新下载，`SOURCES.tsv` 中的 ref 只能说明「取自哪条线」，不能当版本锁。
-6. **AOSP 16 树 API 返回 truncated=true**（59,027 条），路径靠目录列举 + 已知命名定位；`libs/hwui/StretchEffect.cpp` 确认为 `libs/hwui/effects/` 子目录（非页面简写的 `libs/hwui/`）。
+1. **Compose M3 Wavy 三件**（`WavyProgressIndicator.kt` / `LinearWavyProgressModifiers.kt` /
+   `CircularWavyProgressModifiers.kt`）不在 AOSP manifest，未纳入；页面该节依据
+   m3.material.io 展示规格，与 MDC-Android 的 `Linear/CircularDrawingDelegate.java` 实现不同。
+2. **`FabMenuBaselineTokens.kt`** 在本次 5 个 A17 仓库与 frameworks/base 全树均零命中，未纳入。
+3. **MDC AAR 二进制**：`dl.google.com` 403，仍是 GitHub `1.14.0` tag 源码，不含编译期
+   合并后的 `values.xml`/`res/drawable` AAR 原件。
+4. **两个浮动 ref**：`material-color-utilities/main`、`androidx-main` 为主干头；精确 sha 已锁清单。
+5. **A16 侧 AOSP 树 API 返回 truncated=true**，路径靠目录列举定位；A17 侧为完整 64,869 条。
+6. 第一轮 A13 monet 与 A17 monet 并存，二者不是同一实现，移植时须明确选哪一代。
 
-## 五、使用与恢复
+## 五、网络通道实测（两轮汇总）
 
-```bash
-# 校验
-cd /data/user_persistent_data/md3e-aosp-sources && sha256sum -c manifest.sha256
-
-# 补拉 / 更新（断点续传，脚本即在本目录）
-python3 fetch_sources.py
-
-# 单包带走
-# md3e-aosp-sources.zip 与远端仓库副本见下
-```
-
-## 六、抗重启的三层冗余
-
-| 层 | 位置 | 说明 |
+| 通道 | 结果 | 用途 |
 |---|---|---|
-| 1 · 持久盘 | `/data/user_persistent_data/md3e-aosp-sources/` | `virtio_rw` 挂载，沙箱重启后仍在 |
-| 2 · 单包 | `/data/user_persistent_data/md3e-aosp-sources.zip`（workspace 另有副本） | 259 KB / 71 条目，`zipfile.testzip()` PASS |
-| 3 · 远端 | `https://github.com/ariefenv-hash/md3e-aosp-sources` | 独立公开仓库 `main` 分支，含全部 67 源码 + 清单 + 脚本 + zip |
+| `raw.githubusercontent.com` 单文件 | ✅ | 第一轮主通道 |
+| `api.github.com/contents` base64 | ✅ | raw 超时时备用（Score.java） |
+| **`mirrors.bfsu.edu.cn/git/AOSP/*.git`** | ✅ **200** | **A17 主通道**，支持 `filter` partial clone |
+| `android.googlesource.com` | ❌ 403 `policy_default_denied` | 网关策略拒绝，全部形式（含 `?format=TEXT`/JSON） |
+| `cs.android.com` / `androidxref.com` / `aospxref.com` | ❌ 403 / 超时 | 浏览站不可达 |
+| `aosp.tuna.tsinghua.edu.cn` gitiles | ❌ 404 / 根 403 | 无 A17 gitiles 前端 |
+| `mirrors.ustc.edu.cn/aosp` / `mirrors.tuna.tsinghua.edu.cn/git/AOSP` | ❌ 403 | 仅 BFSU 通 |
+| `codeload.github.com` 整仓 tarball | ❌ 超时 | 仓库过大，改单文件 / partial clone |
+
+脚本自带 **重试 + 断点续传**：`fetch_sources.py`（3 次重试）与 `fetch_a17.py`
+（4 次重试、已校验文件完全不碰网络、clone 被清时自动重建、ThemePicker 用全量
+clone 绕开其 promisor 405）。
+
+## 六、抗重启三层冗余
+
+| 层 | 位置 |
+|---|---|
+| 1 · 持久盘 | `/data/user_persistent_data/md3e-aosp-sources/`（`virtio_rw`） |
+| 2 · 单包 | `/data/user_persistent_data/md3e-aosp-sources.zip`（workspace 另有副本） |
+| 3 · 远端 | `https://github.com/ariefenv-hash/md3e-aosp-sources` |
 
 ```bash
-# 沙箱重启后，从远端完整恢复
+# 沙箱重启后从远端完整恢复
 git clone https://github.com/ariefenv-hash/md3e-aosp-sources.git md3e-aosp-sources
-cd md3e-aosp-sources && sha256sum -c manifest.sha256
+cd md3e-aosp-sources
+sha256sum -c manifest.sha256 && sha256sum -c manifest.a17.sha256
+
+# 补拉 / 更新（断点续传）
+python3 fetch_sources.py
+python3 fetch_a17.py
 ```
 
-三层互不依赖：持久盘掉了用远端，远端不通就解单包。恢复后先跑一次校验再用于移植。
+三层互不依赖。恢复后先跑双清单校验再用于移植。
