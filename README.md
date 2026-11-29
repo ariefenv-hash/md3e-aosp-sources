@@ -67,5 +67,18 @@ python3 fetch_sources.py
 # md3e-aosp-sources.zip 与远端仓库副本见下
 ```
 
-**抗重启双保险**：本目录在 `virtio_rw` 持久盘；同时已把整包推送到 GitHub 独立分支/仓库，
-即使沙箱与持久盘同时失效，也可从远端 `git clone` 完整恢复。恢复后先跑一次 `sha256sum -c`。
+## 六、抗重启的三层冗余
+
+| 层 | 位置 | 说明 |
+|---|---|---|
+| 1 · 持久盘 | `/data/user_persistent_data/md3e-aosp-sources/` | `virtio_rw` 挂载，沙箱重启后仍在 |
+| 2 · 单包 | `/data/user_persistent_data/md3e-aosp-sources.zip`（workspace 另有副本） | 259 KB / 71 条目，`zipfile.testzip()` PASS |
+| 3 · 远端 | `https://github.com/ariefenv-hash/md3e-aosp-sources` | 独立公开仓库 `main` 分支，含全部 67 源码 + 清单 + 脚本 + zip |
+
+```bash
+# 沙箱重启后，从远端完整恢复
+git clone https://github.com/ariefenv-hash/md3e-aosp-sources.git md3e-aosp-sources
+cd md3e-aosp-sources && sha256sum -c manifest.sha256
+```
+
+三层互不依赖：持久盘掉了用远端，远端不通就解单包。恢复后先跑一次校验再用于移植。
